@@ -142,24 +142,37 @@ const ownerProjects=Array.isArray(cfg.projects)?cfg.projects.filter(p=>p&&typeof
 for(const p of ownerProjects){const card=el('article','repo-card');const imgurl=url(p.image,true);if(imgurl){const im=el('img');im.src=imgurl;im.alt=p.title;im.loading='lazy';im.onerror=()=>im.remove();card.append(im)}card.append(el('h4','',p.title),el('p','',p.description||''),el('div','repo-meta',[p.category,...(Array.isArray(p.technologies)?p.technologies:[])].filter(Boolean).join(' · ')));for(const [label,key] of [['Repository','url'],['Demo','demo']]){const href=url(p[key]);if(href)card.append(link(label+' ↗',href))}if(p.details){const d=el('details');d.append(el('summary','','Technical notes'),el('p','',p.details));card.append(d)}$('featured-projects').append(card)}
 function renderRepos(){const term=$('repo-search').value.trim().toLowerCase(),lang=$('repo-filter').value;const filtered=repos.filter(r=>(lang==='all'||r.language===lang)&&[r.name,r.description,r.language,...(Array.isArray(r.topics)?r.topics:[])].join(' ').toLowerCase().includes(term));$('repo-list').replaceChildren(...filtered.map(r=>{const card=el('article','repo-card');const h=el('h4');h.append(link(r.name+' ↗',r.html_url));card.append(h,el('p','',r.description||'No description provided.'),el('div','repo-meta',[r.language||'Unspecified language','★ '+(r.stargazers_count??0),'Forks '+(r.forks_count??0)].join(' · ')));if(r.archived)card.append(el('span','tiny muted','Archived'));return card}));$('repo-status').textContent=filtered.length+' of '+repos.length+' loaded public repositories.';if(!filtered.length)$('repo-status').textContent='No repositories match these filters.';}
 function renderBars(){const counts=new Map();for(const r of repos){const l=r.language||'Unspecified';counts.set(l,(counts.get(l)||0)+1)}const items=[...counts].sort((a,b)=>b[1]-a[1]);$('language-bars').replaceChildren(...items.map(([name,count])=>{const row=el('div','language-row');const track=el('div','language-track');const fill=el('div','language-fill');fill.style.width=(100*count/repos.length)+'%';track.append(fill);row.append(el('span','',name),track,el('span','',String(count)));return row}));$('repo-stats').hidden=!repos.length;}
-async function fetchRepos(){
- if(!username||cfg.enableGithub===false)return;
- const refresh=$('repo-refresh');refresh.disabled=true;$('repo-status').textContent='Loading public repositories…';
- const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),15000);
- try{
-  const all=[];let next='https://api.github.com/users/'+encodeURIComponent(username)+'/repos?per_page=100&sort=updated';let page=0;
-  while(next&&page<5){
-   const response=await fetch(next,{headers:{Accept:'application/vnd.github+json'},signal:controller.signal});
-   if(!response.ok)throw Error('HTTP '+response.status);
-   const data=await response.json();if(!Array.isArray(data))throw Error('Unexpected response');all.push(...data);page++;
-   const match=(response.headers.get('Link')||'').match(/<([^>]+)>;\s*rel="next"/);next=match&&match[1].startsWith('https://api.github.com/')?match[1]:null;
-  }
+const repoCacheKey='ja-public-repos-v1:'+username;
+const initialRepos=[{"name":"Junaeed-Ahmed","html_url":"https://github.com/junaeed365/Junaeed-Ahmed","archived":false},{"name":"ChhapTally","html_url":"https://github.com/junaeed365/ChhapTally","archived":false},{"name":"PhoneTutor","html_url":"https://github.com/junaeed365/PhoneTutor","archived":false}];
+function applyRepos(all,next=null){
   const excluded=new Set([username,username+'.github.io','Portfolio','JUNAEED_AHMED.github.io',...(Array.isArray(cfg.excludeRepositories)?cfg.excludeRepositories:[])].map(v=>String(v).toLowerCase()));
   repos=all.filter(r=>r&&typeof r.name==='string'&&typeof r.html_url==='string'&&url(r.html_url)&&!r.fork&&!excluded.has(r.name.toLowerCase()));loaded=true;
   const prev=$('repo-filter').value;const languages=[...new Set(repos.map(r=>r.language).filter(Boolean))].sort();
   $('repo-filter').replaceChildren(new Option('All languages','all'),...languages.map(l=>new Option(l,l)));if(languages.includes(prev))$('repo-filter').value=prev;
   $('repo-controls').hidden=!repos.length;renderRepos();renderBars();if(!repos.length)$('repo-status').textContent='No public original project repositories found.';else if(next)$('repo-status').textContent+=' (First 500 repositories checked.)';
- }catch(e){$('repo-status').textContent=loaded?'Could not refresh; showing previously loaded repositories.':'Public repositories could not be loaded. View GitHub directly or try Refresh repositories.';}
+
+}
+async function fetchRepos(){
+ if(!username||cfg.enableGithub===false)return;
+ const refresh=$('repo-refresh');refresh.disabled=true;
+ if(!loaded){
+  let cached=null;
+  try{cached=JSON.parse(store.get(repoCacheKey)||'null')}catch{}
+  if(Array.isArray(cached)&&cached.length)applyRepos(cached);
+  else if(username.toLowerCase()==='junaeed365')applyRepos(initialRepos);
+ }
+ $('repo-status').textContent=loaded?'Refreshing public repositories…':'Loading public repositories…';
+ const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),15000);
+ try{
+  const all=[];let next='https://api.github.com/users/'+encodeURIComponent(username)+'/repos?per_page=100&sort=updated&type=owner';let page=0;
+  while(next&&page<5){
+   const response=await fetch(next,{headers:{Accept:'application/vnd.github+json'},signal:controller.signal,cache:'no-store'});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   const data=await response.json();if(!Array.isArray(data))throw Error('Unexpected response');all.push(...data);page++;
+   const match=(response.headers.get('Link')||'').match(/<([^>]+)>;\s*rel="next"/);next=match&&match[1].startsWith('https://api.github.com/')?match[1]:null;
+  }
+  applyRepos(all,next);store.set(repoCacheKey,JSON.stringify(repos));
+ }catch(e){$('repo-status').textContent=loaded?'Live refresh unavailable; showing saved public repositories. Try Refresh repositories later.':'Public repositories could not be loaded. View GitHub directly or try Refresh repositories.';}
  finally{clearTimeout(timeout);refresh.disabled=false;}
 }
 if(username){$('github-link').href='https://github.com/'+username;$('github-link').hidden=false;if(cfg.enableGithub!==false){$('repo-refresh').hidden=false;$('repo-refresh').onclick=fetchRepos;fetchRepos()}else $('repo-status').textContent='Explore my public code on GitHub.'}$('repo-search').oninput=renderRepos;$('repo-filter').onchange=renderRepos;if(ownerProjects.length&&!username)$('repo-status').textContent='Selected projects';
